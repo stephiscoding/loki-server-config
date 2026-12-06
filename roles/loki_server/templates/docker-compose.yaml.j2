@@ -1,0 +1,89 @@
+# {{ ansible_managed }}
+
+name: loki
+services:
+  alloy:
+    image: grafana/alloy:v1.22.0
+    restart: unless-stopped
+    group_add:
+        - 1001
+    ports:
+{% for site in sites %}
+      - "{{ site.port }}:{{ site.port }}/tcp"   # {{ site.name }}
+{% endfor %}
+    volumes:
+      - ./config.alloy:/etc/alloy/config.alloy
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      - /var/log/loki-backup.log:/var/log/loki-backup.log:ro
+      - /var/log/dnf.log:/var/log/dnf.log:ro
+      - /var/log/journal:/var/log/journal:ro
+      - /run/log/journal:/run/log/journal:ro
+      - /etc/machine-id:/etc/machine-id:ro
+      - ./certs:/etc/alloy/certs:ro
+      # these mounts are needed to follow symlinks in the above folder
+      - /etc/letsencrypt/live:/etc/letsencrypt/live
+      - /etc/letsencrypt/archive:/etc/letsencrypt/archive
+      - /opt/loki-data/alloy:/var/lib/alloy/data
+    command: run --storage.path=/var/lib/alloy/data /etc/alloy/config.alloy
+    depends_on:
+      loki:
+        condition: service_healthy
+    networks:
+      - loki
+  loki:
+    image: grafana/loki:3.7.11
+    restart: unless-stopped
+    volumes:
+      - ./loki-config.yaml:/etc/loki/local-config.yaml
+      - /opt/loki-data/loki:/loki
+    command: -config.file=/etc/loki/local-config.yaml
+    networks:
+      - loki
+    healthcheck:
+      test: [ "CMD", "/usr/bin/loki", "-health" ]
+      start_period: 30s
+      interval: 10s
+      timeout: 5s
+      retries: 5
+  grafana:
+    image: grafana/grafana:13.3.2
+    restart: unless-stopped
+    group_add:
+      - 1001
+    ports:
+      - 443:3000/tcp
+    volumes:
+      - ./grafana.ini:/etc/grafana/grafana.ini:ro
+      - /opt/loki-data/grafana:/var/lib/grafana
+      - /opt/loki-config/certs:/etc/grafana/certs:ro
+      # these mounts are needed to follow symlinks in the above folder
+      - /etc/letsencrypt/live:/etc/letsencrypt/live
+      - /etc/letsencrypt/archive:/etc/letsencrypt/archive
+    configs:
+      - source: grafana-loki-datasource
+        target: /etc/grafana/provisioning/datasources/loki.yaml
+    networks:
+      - loki
+    healthcheck:
+      test: ["CMD", "curl", "-fk", "https://localhost:3000/api/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+configs:
+  grafana-loki-datasource:
+    content: |
+      apiVersion: 1
+      datasources:
+        - name: Loki
+          type: loki
+          access: proxy
+          orgId: 1
+          url: 'http://loki:3100'
+          basicAuth: false
+          isDefault: true
+          version: 1
+          editable: false
+
+networks:
+    loki:

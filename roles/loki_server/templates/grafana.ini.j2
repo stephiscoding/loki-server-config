@@ -1,0 +1,34 @@
+# {{ ansible_managed }}
+[feature_toggles]
+enable = grafanaManagedRecordingRules
+
+[server]
+protocol = https
+domain = {{ config.domain_name }}
+root_url = https://{{ config.domain_name }}
+enforce_domain = true
+cert_file = /etc/grafana/certs/cert.crt
+cert_key = /etc/grafana/certs/privkey.pem
+
+[smtp]
+enabled = true
+host = {{ config.smtp_host }}
+user = {{ config.smtp_user }}
+password = """{{ config.smtp_password }}"""
+from_address = {{ config.smtp_user }}
+from_name = {{ config.server_friendly_name }}
+
+[auth.basic]
+enabled = false
+
+[auth.azuread]
+name = Entra ID
+enabled = true
+allow_sign_up = true
+auto_login = true
+allowed_organizations = {{ config.entra_id_tenant_id }}
+client_authentication = client_secret_post
+client_id = {{ config.entra_id_client_id }}
+client_secret = """{{ config.entra_id_client_secret }}"""
+auth_url = {{ config.entra_id_auth_endpoint }}
+token_url = {{ config.entra_id_token_endpoint }}

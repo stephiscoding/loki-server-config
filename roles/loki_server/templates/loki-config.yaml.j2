@@ -1,0 +1,62 @@
+# {{ ansible_managed }}
+
+auth_enabled: false
+
+server:
+  http_listen_port: 3100
+  log_level: info
+
+common:
+  instance_addr: 127.0.0.1
+  path_prefix: /loki
+  replication_factor: 1
+  ring:
+    kvstore:
+      store: inmemory
+
+query_range:
+  results_cache:
+    cache:
+      embedded_cache:
+        enabled: true
+        max_size_mb: 100
+
+schema_config:
+  configs:
+    - from: 2026-07-01
+      store: tsdb
+      object_store: s3
+      schema: v13
+      index:
+        prefix: index_
+        period: 24h
+
+storage_config:
+  tsdb_shipper:
+    active_index_directory: /loki/index
+    cache_location: /loki/index_cache
+    cache_ttl: 24h         # Can be increased for faster performance over longer query periods, uses more disk space
+  aws:
+    endpoint: {{ config.S3_endpoint_url }}
+    bucketnames: {{ config.S3_data_bucket_name }}
+    region: auto
+    access_key_id: {{ config.S3_data_access_key_id }}
+    secret_access_key: {{ config.S3_data_secret_access_key }}
+    s3forcepathstyle: true
+    insecure: false
+
+pattern_ingester:
+  enabled: true
+  metric_aggregation:
+    loki_address: localhost:3100
+
+frontend:
+  encoding: protobuf
+
+compactor:
+  working_directory: /loki/retention
+  delete_request_store: s3
+  retention_enabled: true
+
+limits_config:
+  retention_period: 770d

@@ -1,0 +1,4 @@
+loki:
+  hosts:
+    observability.example.com:
+      ansible_user: ansible

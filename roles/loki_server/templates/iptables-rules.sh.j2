@@ -1,0 +1,18 @@
+#!/bin/bash
+
+# {{ ansible_managed }}
+
+# the DOCKER-USER iptables chain is flushed when the docker service starts.
+# this script fires after it starts to set rules for access to the alloy syslog ports.
+
+# flush any existing rules
+iptables -F DOCKER-USER
+
+# allow existing connections
+iptables -I DOCKER-USER -m conntrack --ctstate RELATED,ESTABLISHED -j RETURN -m comment --comment "allow existing connections"
+
+# allow each fortigate to its designated syslog port only
+{% for site in sites %}
+iptables -A DOCKER-USER -p tcp -m conntrack --ctorigdstport {{ site.port }} -s {{ site.ip }} -j RETURN -m comment --comment "Allow connection from {{ site.name }} ({{ site.ip }}) to syslog port {{ site.port }}"
+iptables -A DOCKER-USER -m conntrack --ctorigdstport {{ site.port }} -j DROP -m comment --comment "Block all other IPs on port {{ site.port }}"
+{% endfor %}

@@ -1,0 +1,33 @@
+config:
+  server_hostname: loki-server
+  server_friendly_name: Example Observability
+  domain_name: observability.example.com
+  cert_contact_email: admin@example.com
+  # In a real deployment, encrypt secrets with `ansible-vault encrypt_string`.
+  entra_id_client_secret: example-client-secret
+  entra_id_client_id: 00000000-0000-0000-0000-000000000000
+  entra_id_auth_endpoint: https://login.microsoftonline.com/00000000-0000-0000-0000-000000000000/oauth2/v2.0/authorize
+  entra_id_token_endpoint: https://login.microsoftonline.com/00000000-0000-0000-0000-000000000000/oauth2/v2.0/token
+  entra_id_tenant_id: 00000000-0000-0000-0000-000000000000
+  ansible_user_pubkey: ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIExampleExampleExampleExampleExampleExample ansible@example.com
+  S3_endpoint_url: <account-id>.r2.cloudflarestorage.com
+  S3_backup_bucket_name: example-loki-backups
+  S3_backup_access_key_id: example-backup-access-key-id
+  S3_backup_secret_access_key: example-backup-secret-access-key
+  S3_data_bucket_name: example-loki-data
+  S3_data_access_key_id: example-data-access-key-id
+  S3_data_secret_access_key: example-data-secret-access-key
+  smtp_host: smtp.example.com:465
+  smtp_user: smtp-user@example.com
+  smtp_password: example-smtp-password
+
+sites:
+  - name: Site A
+    ip: 203.0.113.10
+    port: 51400
+  - name: Site B
+    ip: 203.0.113.20
+    port: 51401
+  - name: Site C
+    ip: 198.51.100.30
+    port: 51402

@@ -1,0 +1,122 @@
+// {{ ansible_managed }} - DO NOT EDIT DIRECTLY ON THE SERVER
+
+// Read log files from the Loki VM
+loki.source.file "loki_vm_logs" {
+    targets = [
+        {__path__ = "/var/log/loki-backup.log", "service" = "loki-backup", "category" = "loki-stack"},
+        {__path__ = "/var/log/dnf.log", "service" = "dnf", "category" = "loki-stack"},
+    ]
+    forward_to    = [loki.process.local_file_ts.receiver]
+}
+
+// grab the timestamp from the log instead of the ingest time
+loki.process "local_file_ts" {
+  stage.regex {
+    // offset may be "+08:00" (backup script) or "+0800" (dnf.log)
+    expression = `^(?P<ts>\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}[+-]\d{2}:?\d{2})`
+  }
+
+  stage.timestamp {
+    source           = "ts"
+    format           = "RFC3339"
+    fallback_formats = ["2006-01-02T15:04:05-0700"]
+  }
+
+  forward_to = [loki.write.default.receiver]
+}
+
+// Read journald from the Loki VM
+loki.source.journal "systemd" {
+  relabel_rules = loki.relabel.journal.rules
+  labels        = { service = "systemd-journal", category = "loki-stack" }
+  forward_to    = [loki.write.default.receiver]
+}
+loki.relabel "journal" {
+  forward_to = []
+  rule {
+    source_labels = ["__journal__systemd_unit"]
+    target_label  = "unit"
+  }
+}
+
+// Discover docker containers on host
+discovery.docker "loki_vm_containers" {
+	host = "unix:///var/run/docker.sock"
+	refresh_interval = "5s"
+}
+
+// relabel the discovered containers
+discovery.relabel "loki_vm_containers" {
+	targets = []
+
+	rule {
+		source_labels = ["__meta_docker_container_name"]
+		regex         = "/(.*)"
+		target_label  = "container"
+	}
+}
+
+// collect logs from the discovered containers
+loki.source.docker "loki_vm_containers" {
+	host             = "unix:///var/run/docker.sock"
+	targets          = discovery.docker.loki_vm_containers.targets
+	forward_to       = [loki.write.default.receiver]
+	relabel_rules    = discovery.relabel.loki_vm_containers.rules
+    labels           = { category = "loki-stack" }
+	refresh_interval = "5s"
+}
+
+// Syslog receivers - one listener per site, each on its own port
+loki.source.syslog "fortigate" {
+{% for site in sites %}
+  // {{ site.name }} ({{ site.ip }})
+  listener {
+    address                = "0.0.0.0:{{ site.port }}"
+    protocol               = "tcp"
+    use_incoming_timestamp = true
+    tls_config {
+      cert_file = "/etc/alloy/certs/cert.crt"
+      key_file = "/etc/alloy/certs/privkey.pem"
+    }
+    labels = {
+      job       = "syslog",
+      location = "{{ site.name }}",
+      service = "firewall",
+      category = "firewall-monitoring",
+    }
+  }
+
+{% endfor %}
+  relabel_rules = loki.relabel.syslog_fortigate.rules
+  forward_to    = [loki.process.fortigate.receiver]
+}
+
+// Promote useful internal syslog fields to labels
+loki.relabel "syslog_fortigate" {
+  forward_to = []
+
+  rule {
+    source_labels = ["__syslog_message_severity"]
+    target_label  = "level"
+  }
+}
+
+// grab the timestamp from the logs, instead of ingest time
+loki.process "fortigate" {
+  stage.logfmt {
+    mapping = { eventtime = "" }
+  }
+
+  stage.timestamp {
+    source = "eventtime"
+    format = "UnixNs"
+  }
+
+  forward_to = [loki.write.default.receiver]
+}
+
+loki.write "default" {
+  endpoint {
+    url = "http://loki:3100/loki/api/v1/push"
+  }
+}

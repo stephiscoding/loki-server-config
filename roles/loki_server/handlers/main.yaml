@@ -1,0 +1,29 @@
+- name: Restart Alloy
+  community.docker.docker_compose_v2:
+    project_src: /opt/loki-config
+    services:
+      - alloy
+    state: restarted
+
+- name: Restart Loki
+  community.docker.docker_compose_v2:
+    project_src: /opt/loki-config
+    services:
+      - loki
+    state: restarted
+
+- name: Restart Grafana
+  community.docker.docker_compose_v2:
+    project_src: /opt/loki-config
+    services:
+      - grafana
+    state: restarted
+
+- name: Run iptables-rules.sh
+  become: true
+  ansible.builtin.command: /bin/bash /usr/local/sbin/iptables-rules.sh
+
+- name: Reload systemd daemon
+  become: true
+  ansible.builtin.systemd_service:
+    daemon_reload: true

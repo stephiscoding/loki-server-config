@@ -1,0 +1,58 @@
+- name: Set hostname
+  become: true
+  ansible.builtin.hostname:
+    name: "{{ config.server_hostname }}"
+    use: systemd
+  notify: Restart machine
+
+- name: Set timezone
+  become: true
+  community.general.timezone:
+    name: Australia/Perth
+  notify:
+    - Restart crond
+
+- name: Set up ansible user account and add to necessary groups
+  become: true
+  ansible.builtin.user:
+    name: ansible
+    password: "!"
+    password_lock: true
+    group: users
+    groups:
+      - wheel
+    append: true
+  no_log: true
+
+- name: Add the ansible pubkey to authorized_keys
+  become: true
+  ansible.posix.authorized_key:
+    user: ansible
+    key: "{{ config.ansible_user_pubkey }}"
+
+- name: Add the EPEL repository
+  become: true
+  ansible.builtin.dnf:
+    name: epel-release
+    state: present
+
+# only on first setup (--tags all,bootstrap) - dnf-automatic handles updates after that
+- name: Upgrade all packages
+  become: true
+  ansible.builtin.dnf:
+    name: "*"
+    state: latest
+  tags: [never, bootstrap]
+
+- name: Install dnf-plugins-core, AWS CLI, and kernel-modules-extra
+  become: true
+  ansible.builtin.dnf:
+    name:
+      - dnf-plugins-core
+      - kernel-modules-extra
+      - awscli
+    state: present
+  notify: Restart machine
+
+- name: Flush handlers
+  ansible.builtin.meta: flush_handlers

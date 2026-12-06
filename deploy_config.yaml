@@ -1,0 +1,55 @@
+# Tasks tagged `bootstrap` (full package upgrade, reboot) are skipped by default.
+# To include them when setting up a new server, run with: --tags all,bootstrap
+# For a quick config-only deploy of the stack, run with: --tags loki
+
+- name: Configure server
+  hosts: all
+  become: true
+  vars_files:
+    - server_config.yaml
+  vars:
+    certbot_auto_renew_user: root
+    certbot_install_method: snap
+    certbot_auto_renew_options: "--quiet"
+    certbot_create_if_missing: true
+    certbot_create_method: standalone
+    certbot_admin_email: "{{ config.cert_contact_email }}"
+    certbot_create_standalone_stop_services: false
+    certbot_certs:
+      - domains:
+        - "{{ config.domain_name }}"
+    dnf_automatic_upgrade_type: default
+    dnf_automatic_reboot: when-needed
+  roles:
+    - role: base
+      tags: base
+    - role: geerlingguy.certbot
+      tags: certbot
+    - role: exploide.dnf-automatic
+      tags: dnf-automatic
+    - role: docker_host
+      tags: docker
+    - role: loki_server
+      tags: loki
+
+- name: Clean up
+  hosts: all
+  become: true
+  tags: cleanup
+  tasks:
+    - name: Run dnf autoremove
+      ansible.builtin.dnf:
+        autoremove: true
+
+    # exits 1 if a reboot is required, 0 if not
+    - name: Check if reboot required
+      ansible.builtin.command: dnf needs-restarting -r
+      register: reboot_required
+      changed_when: false
+      failed_when: reboot_required.rc not in [0, 1]
+      tags: [never, bootstrap]
+
+    - name: Reboot if required
+      ansible.builtin.reboot:
+      when: reboot_required.rc == 1
+      tags: [never, bootstrap]

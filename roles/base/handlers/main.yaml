@@ -1,0 +1,7 @@
+- name: Restart crond
+  ansible.builtin.service:
+    name: crond
+    state: restarted
+
+- name: Restart machine
+  ansible.builtin.reboot:

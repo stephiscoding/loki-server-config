@@ -1,0 +1,215 @@
+- name: Create /opt/loki-config folder
+  become: true
+  ansible.builtin.file:
+    path: /opt/loki-config
+    state: directory
+    mode: "0775"
+    group: wheel
+    recurse: false
+
+- name: Create /opt/loki-data folder
+  become: true
+  ansible.builtin.file:
+    path: /opt/loki-data
+    state: directory
+    mode: "0755"
+    owner: root
+    group: root
+    recurse: false
+
+- name: Create /opt/loki-data/grafana folder
+  become: true
+  ansible.builtin.file:
+    path: /opt/loki-data/grafana
+    state: directory
+    mode: "0755"
+    owner: 472 # UID of the grafana user in the docker container
+    group: 0
+    recurse: false
+
+- name: Create /opt/loki-data/loki folder
+  become: true
+  ansible.builtin.file:
+    path: /opt/loki-data/loki
+    state: directory
+    mode: "0755"
+    owner: 10001
+    group: 10001
+    recurse: false
+
+- name: Create /opt/loki-data/alloy folder
+  become: true
+  ansible.builtin.file:
+    path: /opt/loki-data/alloy
+    state: directory
+    mode: "0755"
+    owner: root # the alloy container runs as root
+    group: root
+    recurse: false
+
+- name: Fill out the loki-config.yaml template and place it in /opt/loki-config
+  become: true
+  ansible.builtin.template:
+    src: templates/loki-config.yaml.j2
+    dest: /opt/loki-config/loki-config.yaml
+    owner: 10001 # UID of the loki user in the docker container
+    group: 0
+    mode: "0640"
+  no_log: true # contains S3 credentials
+  notify: Restart Loki
+
+- name: Fill out the grafana.ini template and place it in /opt/loki-config
+  become: true
+  ansible.builtin.template:
+    src: templates/grafana.ini.j2
+    dest: /opt/loki-config/grafana.ini
+    owner: 472 # UID of the grafana user in the docker container
+    group: 0
+    mode: "0640"
+  no_log: true # contains SMTP and Entra ID credentials
+  notify: Restart Grafana
+
+- name: Fill out the config.alloy template and place it in /opt/loki-config
+  ansible.builtin.template:
+    src: templates/config.alloy.j2
+    dest: /opt/loki-config/config.alloy
+    mode: "0644"
+  notify: Restart Alloy
+
+- name: Fill out the docker-compose template and place it in /opt/loki-config
+  become: true
+  ansible.builtin.template:
+    src: templates/docker-compose.yaml.j2
+    dest: /opt/loki-config/docker-compose.yaml
+    owner: root
+    group: wheel
+    mode: "0640"
+
+- name: Create "cert" group
+  become: true
+  ansible.builtin.group:
+    name: cert
+    gid: 1001
+
+- name: Ensure /opt/loki-config/certs exists
+  become: true
+  ansible.builtin.file:
+    path: /opt/loki-config/certs
+    state: directory
+    mode: 0650
+    group: cert
+    owner: root
+
+- name: Ensure relevant /etc/letsencrypt directories have correct permissions
+  become: true
+  ansible.builtin.file:
+    path: /etc/letsencrypt/{{ item }}
+    state: directory
+    recurse: true
+    mode: 0750
+    group: cert
+    owner: root
+  loop:
+    - live
+    - archive
+
+- name: Symlink Let's Encrypt certificate to /opt/loki-config/certs/cert.crt
+  become: true
+  ansible.builtin.file:
+    src: /etc/letsencrypt/live/{{ config.domain_name }}/fullchain.pem
+    dest: /opt/loki-config/certs/cert.crt
+    state: link
+
+- name: Symlink Let's Encrypt private key to /opt/loki-config/certs/privkey.pem
+  become: true
+  ansible.builtin.file:
+    src: /etc/letsencrypt/live/{{ config.domain_name }}/privkey.pem
+    dest: /opt/loki-config/certs/privkey.pem
+    state: link
+
+- name: Ensure the /opt/loki-backups directory exists
+  become: true
+  ansible.builtin.file:
+    path: /opt/loki-backups
+    state: directory
+    group: wheel
+    mode: "0770"
+
+- name: Ensure the /var/log/loki-backup.log file exists
+  become: true
+  ansible.builtin.file:
+    path: /var/log/loki-backup.log
+    state: touch
+    group: root
+    mode: "0644"
+    modification_time: preserve
+    access_time: preserve
+
+- name: Fill out the backup-loki.sh template and place it in /usr/local/sbin
+  become: true
+  ansible.builtin.template:
+    src: templates/backup-loki.sh.j2
+    dest: /usr/local/sbin/backup-loki.sh
+    owner: root
+    mode: "0700"
+  no_log: true # contains S3 credentials
+
+- name: Add the backup-loki.sh script to crontab
+  become: true
+  ansible.builtin.cron:
+    user: root
+    hour: 3
+    minute: 15
+    state: present
+    name: Back up loki directory
+    job: /bin/bash /usr/local/sbin/backup-loki.sh >> /var/log/loki-backup.log
+
+- name: Fill out the iptables-rules.sh script template and place it in /usr/local/sbin
+  become: true
+  ansible.builtin.template:
+    src: templates/iptables-rules.sh.j2
+    dest: /usr/local/sbin/iptables-rules.sh
+    owner: root
+    mode: "0750"
+    group: wheel
+  notify: Run iptables-rules.sh
+
+- name: Create a systemd service to run the iptables-rules.sh script after the docker service has started
+  become: true
+  ansible.builtin.blockinfile:
+    path: /etc/systemd/system/docker-firewall-rules.service
+    owner: root
+    create: true
+    mode: "0644"
+    block: |
+      [Unit]
+      Description=Custom Docker User Firewall Rules
+      After=docker.service
+      Requires=docker.service
+      PartOf=docker.service
+
+      [Service]
+      Type=oneshot
+      RemainAfterExit=true
+      ExecStart=/usr/local/sbin/iptables-rules.sh
+
+      [Install]
+      WantedBy=multi-user.target
+  notify: Reload systemd daemon
+
+- name: Flush handlers
+  ansible.builtin.meta: flush_handlers
+
+- name: Enable and start the docker-firewall-rules service
+  become: true
+  ansible.builtin.service:
+    name: docker-firewall-rules
+    enabled: true
+    state: started
+
+- name: Update and start containers
+  community.docker.docker_compose_v2:
+    project_src: /opt/loki-config
+    pull: missing
+    state: present
+  timeout: 600

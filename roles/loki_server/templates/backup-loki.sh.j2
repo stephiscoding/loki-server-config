@@ -1,0 +1,74 @@
+#!/bin/bash
+# {{ ansible_managed }}
+
+# runs via a cronjob under the root user
+
+log() {
+    local log_level=$1
+    local message=$2
+    local timestamp
+    timestamp=$(date --iso-8601='seconds')
+    echo "$timestamp [$log_level] $message"
+}
+
+DATE=$(date +%Y-%m-%d)
+BACKUP_FILE="/opt/loki-backups/loki_backup_$DATE.tar.gz"
+S3_ENDPOINT_URL='https://{{ config.S3_endpoint_url }}'
+BUCKET_NAME='{{ config.S3_backup_bucket_name }}'
+export AWS_ACCESS_KEY_ID='{{ config.S3_backup_access_key_id }}'
+export AWS_SECRET_ACCESS_KEY='{{ config.S3_backup_secret_access_key }}'
+
+exit_code=0
+
+# stop the loki stack
+log "INFO" "Stopping Loki Stack"
+if /usr/bin/docker compose --project-directory /opt/loki-config stop; then
+    log "INFO" "Loki stack stopped successfully"
+    stack_stopped=true
+else
+    log "ERROR" "Failed to stop Loki stack, skipping archive to avoid an inconsistent backup"
+    stack_stopped=false
+    exit_code=1
+fi
+
+archive_successful=false
+if [[ $stack_stopped == true ]]; then
+    log "INFO" "Archiving /opt/loki-data"
+    if /usr/bin/tar -C /opt -acf "$BACKUP_FILE" loki-data; then
+        log "INFO" "Successfully archived /opt/loki-data to $BACKUP_FILE"
+        archive_successful=true
+    else
+        log "FATAL" "Unable to archive /opt/loki-data"
+        rm -f "$BACKUP_FILE"
+        exit_code=1
+    fi
+fi
+
+# always try to bring the stack back up
+log "INFO" "Starting Loki Stack"
+if /usr/bin/docker compose --project-directory /opt/loki-config up -d; then
+    log "INFO" "Loki stack started successfully"
+else
+    log "ERROR" "Failed to start Loki stack"
+    exit_code=1
+fi
+
+if [[ $archive_successful == true ]]; then
+    log "INFO" "Backing up $(basename "$BACKUP_FILE") to S3"
+    if /bin/aws s3 cp "$BACKUP_FILE" s3://$BUCKET_NAME/ --endpoint-url "$S3_ENDPOINT_URL" > /dev/null; then
+        log "INFO" "Backup uploaded successfully"
+
+        log "INFO" "Deleting local backups older than 7 days"
+        if /usr/bin/find /opt/loki-backups -maxdepth 1 -type f -name 'loki_backup_*.tar.gz' -mtime +7 -delete; then
+            log "INFO" "Successfully deleted old backups"
+            log "INFO" "Backup task successfully completed"
+        else
+            log "WARN" "Failed to delete old backups"
+        fi
+    else
+        log "ERROR" "Failed to upload backup to S3"
+        exit_code=1
+    fi
+fi
+
+exit $exit_code

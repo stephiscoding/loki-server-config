@@ -1,0 +1,69 @@
+name: Run deploy_config.yaml
+
+on:
+  pull_request:
+    branches:
+      - main
+    types: [closed]
+
+jobs:
+  deploy:
+    name: Run Ansible Playbook
+    if: github.event.pull_request.merged == true
+    runs-on: ubuntu-latest
+    environment: production
+    concurrency:
+      group: production-deploy
+      cancel-in-progress: false
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Set up SSH
+        run: |
+          echo "${{ secrets.SSH_PRIVATE_KEY }}" > private_key.pem
+          chmod 600 private_key.pem
+
+      - name: Install Ansible
+        run: pipx install ansible-core==2.21.6
+
+      - name: Install required Ansible roles and collections
+        shell: bash
+        run: |
+          ansible-galaxy install -r requirements.yaml
+
+      - name: Log into Azure
+        uses: azure/login@v3
+        with:
+          creds: ${{ secrets.AZ_CREDENTIALS }}
+
+      - name: Open SSH port to runner's IP in Azure NSG
+        uses: azure/cli@v3
+        env:
+          RESOURCE_GROUP: ${{ secrets.AZ_RESOURCE_GROUP }}
+          NSG_NAME: ${{ secrets.AZ_NSG_NAME }}
+        with:
+          azcliversion: latest
+          inlineScript: |
+            az network nsg rule create -g $RESOURCE_GROUP --nsg-name $NSG_NAME -n 'TEMP_AllowSSHFromGitHubRunner' --priority 2000 --destination-port-ranges 22 --source-address-prefixes `curl -s ipinfo.io/ip`
+
+      - name: Wait for SSH port to be open on VM
+        env:
+          REMOTE_HOST: ${{ secrets.REMOTE_HOST }}
+        run: |
+          timeout 60 bash -c 'until nc -z $REMOTE_HOST 22; do sleep 3; done'
+
+      - name: Run Ansible Playbook
+        env:
+          ANSIBLE_HOST_KEY_CHECKING: false
+          VAULT_PASSWORD: ${{ secrets.VAULT_PASSWORD }}
+        run: |
+          ansible-playbook -i inventory.yaml deploy_config.yaml --vault-password-file <(echo "$VAULT_PASSWORD") --private-key private_key.pem
+
+      - name: Close SSH port on Azure NSG
+        if: always()
+        env:
+          RESOURCE_GROUP: ${{ secrets.AZ_RESOURCE_GROUP }}
+          NSG_NAME: ${{ secrets.AZ_NSG_NAME }}
+        run: |
+          az network nsg rule delete -g $RESOURCE_GROUP --nsg-name $NSG_NAME -n 'TEMP_AllowSSHFromGitHubRunner'

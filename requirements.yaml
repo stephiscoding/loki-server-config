@@ -1,0 +1,13 @@
+roles:
+  - name: geerlingguy.certbot
+    version: 5.5.0
+  - name: exploide.dnf-automatic
+    version: 6.0.3
+
+collections:
+  - name: community.docker
+    version: 5.4.1
+  - name: ansible.posix
+    version: 2.2.2
+  - name: community.general
+    version: 14.1.0
